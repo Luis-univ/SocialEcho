@@ -1,0 +1,66 @@
+# SocialEcho: React + Node/Express + MongoDB + clasificador ML (Flask)
+# Uso: SECRET=... REFRESH_SECRET=... CRYPTO_KEY=... docker compose -p socialecho up -d --build
+services:
+  mongodb:
+    image: mongo:6
+    container_name: se-mongodb
+    volumes:
+      - mongo_data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  classifier:
+    build: ./classifier_server
+    image: se-classifier
+    container_name: se-classifier
+    volumes:
+      - hf_models:/models
+    ports:
+      - "127.0.0.1:9022:5000"
+    restart: unless-stopped
+
+  server:
+    build:
+      context: ./server
+    image: se-server
+    container_name: se-server
+    environment:
+      PORT: "4000"
+      MONGODB_URI: mongodb://mongodb:27017/db_socialecho
+      CLIENT_URL: http://localhost:9020
+      SECRET: ${SECRET:?Falta SECRET}
+      REFRESH_SECRET: ${REFRESH_SECRET:?Falta REFRESH_SECRET}
+      CRYPTO_KEY: ${CRYPTO_KEY:?Falta CRYPTO_KEY}
+      CLASSIFIER_API_URL: http://classifier:5000/classify
+      PERSPECTIVE_API_DISCOVERY_URL: https://commentanalyzer.googleapis.com/$$discovery/rest?version=v1alpha1
+      TEXTRAZOR_API_URL: https://api.textrazor.com/
+      INTERFACE_API_URL: https://api-inference.huggingface.co/models/facebook/bart-large-mnli
+    volumes:
+      - user_assets:/app/assets
+    depends_on:
+      mongodb:
+        condition: service_healthy
+      classifier:
+        condition: service_started
+    ports:
+      - "127.0.0.1:9021:4000"
+    restart: unless-stopped
+
+  client:
+    build: ./client
+    image: se-client
+    container_name: se-client
+    depends_on:
+      - server
+    ports:
+      - "127.0.0.1:9020:80"
+    restart: unless-stopped
+
+volumes:
+  mongo_data:
+  user_assets:
+  hf_models:

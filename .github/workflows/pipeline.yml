@@ -1,0 +1,55 @@
+name: CI-CD SocialEcho
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+env:
+  COMPOSE_PROJECT: socialecho
+  SECRET: ${{ secrets.SECRET }}
+  REFRESH_SECRET: ${{ secrets.REFRESH_SECRET }}
+  CRYPTO_KEY: ${{ secrets.CRYPTO_KEY }}
+
+jobs:
+  test:
+    name: Test (sintaxis y compilación)
+    runs-on: self-hosted
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validar docker-compose.yml
+        run: docker compose -p "$COMPOSE_PROJECT" config -q
+      - name: Backend - comprobar sintaxis (etapa test)
+        run: docker build --target test -t se-server:test ./server
+      - name: Frontend - compilar React (etapa build)
+        run: docker build --target build -t se-client:test ./client
+      - name: Clasificador - comprobar sintaxis Python
+        run: docker run --rm -v "$PWD/classifier_server:/src:ro" python:3.11-slim-bookworm python -c "import ast; ast.parse(open('/src/classifier_api.py').read()); print('Sintaxis OK')"
+
+  build:
+    name: Build (imágenes Docker)
+    needs: test
+    runs-on: self-hosted
+    steps:
+      - uses: actions/checkout@v4
+      - name: Construir imágenes
+        run: docker compose -p "$COMPOSE_PROJECT" build
+
+  deploy:
+    name: Deploy
+    needs: build
+    runs-on: self-hosted
+    steps:
+      - uses: actions/checkout@v4
+      - name: Levantar servicios
+        run: docker compose -p "$COMPOSE_PROJECT" up -d --build
+      - name: Verificar que responde
+        run: |
+          for i in $(seq 1 30); do
+            if curl -fs http://127.0.0.1:9020/api/server-status && curl -fs http://127.0.0.1:9020/ >/dev/null; then
+              echo; echo "Frontend, API y BD responden"; docker compose -p "$COMPOSE_PROJECT" ps; exit 0
+            fi
+            sleep 5
+          done
+          docker compose -p "$COMPOSE_PROJECT" logs --tail=50 server client
+          exit 1
